@@ -693,6 +693,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .recommendation-suitability { color: #27765d !important; font-size: 12px; }
 .recommendation-list article footer button:disabled { color: #91aba0; background: #eff6f3; border-color: #deeae5; cursor: not-allowed; }
 .patch-card > div { margin-top: 10px; display: grid; grid-template-columns: 1fr 1.4fr; gap: 7px; }.patch-card button { padding: 8px; border: 1px solid #daeae3; border-radius: 9px; background: white; font-size: 12px; cursor: pointer; }.patch-card button.apply { background: var(--accent); color: white; border-color: var(--accent); }
+.openui-rovia-board { display: grid; gap: 9px; }
+.openui-rovia-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.openui-rovia-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: #eef9f4; color: #2b7f5b; font-size: 11px; font-weight: 700; }
+.openui-rovia-source-btn { border: 0; background: transparent; color: #6c8f80; font-size: 11px; cursor: pointer; text-decoration: underline; padding: 0; }
+.openui-rovia-source { margin: 4px 0 0; padding: 10px; border: 1px solid #deefe8; border-radius: 10px; background: #f8fcfa; font-size: 11px; line-height: 1.45; overflow-x: auto; white-space: pre-wrap; }
 .suggestions { padding: 0 12px 8px; display: flex; gap: 5px; flex-wrap: wrap; }
 .suggestions button { border: 1px solid #d9eee5; border-radius: 20px; background: white; padding: 6px 8px; color: #4d836c; font-size: 12px; cursor: pointer; }
 .chat-input { margin: 0 12px 12px; padding: 6px; border: 1px solid #dcede6; border-radius: 15px; background: white; display: flex; gap: 6px; }

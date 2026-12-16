@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Bot, RefreshCw, Send, Sparkles } from '@lucide/vue'
+import { Renderer, type ActionEvent } from '@openuidev/vue-lang'
 import {
   applyPlanPatch,
   fetchRecommendations,
@@ -14,6 +15,13 @@ import {
 } from '../../api/trips'
 import { useTripStore } from '../../stores/trip'
 import { humanizeDisplayText } from '../../utils/displayLabels'
+import {
+  compileRoviaNoticesOpenUI,
+  compileRoviaPatchOpenUI,
+  compileRoviaRecommendationsOpenUI,
+  formatPatchPlaceName,
+  roviaOpenUiLibrary,
+} from '../openui/library'
 
 const store = useTripStore()
 const emit = defineEmits<{ 'replan-requested': [] }>()
@@ -26,6 +34,7 @@ const recommendations = ref<RecommendationCandidate[]>([])
 const pendingGlobalReplan = ref<{ message: string; confirmation?: string | null } | null>(null)
 const confirmingGlobalReplan = ref(false)
 const editSubmitting = ref(false)
+const showOpenUiSource = ref(false)
 
 const categoryMap = {
   景点: 'attractions',
@@ -57,16 +66,6 @@ const editExamples = [
   '在返程服务区安排午饭',
   '第1天再加一个景点，少逛一会也可以',
 ]
-
-function candidatePrice(candidate: RecommendationCandidate) {
-  const price = candidate.ticket_or_price
-  const minimum = price?.minimum ?? candidate.price_min_cny
-  const maximum = price?.maximum ?? candidate.price_max_cny
-  if (minimum === undefined && maximum === undefined) return '价格待查询'
-  return minimum === maximum || maximum === undefined
-    ? `¥${minimum}`
-    : `¥${minimum}–${maximum}`
-}
 
 async function loadRecommendations() {
   if (!store.trip || !currentCategory.value) return
@@ -140,9 +139,62 @@ async function decidePatch(apply: boolean) {
 }
 
 function displayPatchName(patch: NonNullable<typeof store.pendingPatch>) {
-  return patch.proposed_value.candidate?.place.name
-    || (patch.original_value.place as { name?: string } | undefined)?.name
-    || '当前安排'
+  return formatPatchPlaceName(patch)
+}
+
+const noticesOpenUiSource = computed(() =>
+  compileRoviaNoticesOpenUI({
+    routeReplanRequired: store.routeReplanRequired,
+    pendingGlobalReplan: pendingGlobalReplan.value,
+    confirmingGlobalReplan: confirmingGlobalReplan.value,
+  }),
+)
+
+const recommendationsOpenUiSource = computed(() =>
+  compileRoviaRecommendationsOpenUI({
+    recommendations: recommendations.value,
+    canReplace: canReplace.value,
+    showSource: showOpenUiSource.value,
+  }),
+)
+
+const patchOpenUiSource = computed(() =>
+  compileRoviaPatchOpenUI({
+    patch: store.pendingPatch,
+    dayIndex: store.currentDay?.day_index ?? 1,
+    showSource: showOpenUiSource.value,
+  }),
+)
+
+function handleOpenUiAction(event: ActionEvent) {
+  switch (event.type) {
+    case 'preview_candidate': {
+      const candidateId = event.params?.candidateId
+      const operation = event.params?.operation
+      if (typeof candidateId === 'string' && (operation === 'add' || operation === 'replace')) {
+        const candidate = recommendations.value.find((item) => item.candidate_id === candidateId)
+        if (candidate) void preview(candidate, operation)
+      }
+      break
+    }
+    case 'apply_patch':
+      void decidePatch(true)
+      break
+    case 'reject_patch':
+      void decidePatch(false)
+      break
+    case 'route_replan':
+      requestRouteReplan()
+      break
+    case 'confirm_global_replan':
+      void confirmGlobalReplan()
+      break
+    case 'toggle_source':
+      showOpenUiSource.value = !showOpenUiSource.value
+      break
+    default:
+      break
+  }
 }
 
 async function undoLastPatch() {
@@ -233,22 +285,13 @@ watch(() => store.pendingPatch?.id, (patchId) => {
     <header><Bot /><strong>行程助理</strong><span class="online-dot" /></header>
     <div class="context-chip">{{ contextText }}</div>
 
-    <section v-if="store.routeReplanRequired" class="route-replan-notice glass-card">
-      <strong>每日行程已经改变</strong>
-      <p>已确认的增删改会影响路线和时间。全部编辑完成后，再重新规划一次即可统一更新地图与行程。</p>
-      <button class="primary-button" type="button" @click="requestRouteReplan">
-        重新规划路线与时间
-      </button>
-    </section>
-
-    <section v-if="pendingGlobalReplan" class="global-replan-confirm glass-card">
-      <strong>修改方案已准备</strong>
-      <p>{{ pendingGlobalReplan.message }}</p>
-      <small>{{ pendingGlobalReplan.confirmation || '确认后才会重新搜索并计算路线、时间和每日安排。' }}</small>
-      <button class="primary-button" :disabled="confirmingGlobalReplan" @click="confirmGlobalReplan">
-        {{ confirmingGlobalReplan ? '正在确认…' : '确认修改并重新规划' }}
-      </button>
-    </section>
+    <Renderer
+      v-if="noticesOpenUiSource"
+      :response="noticesOpenUiSource"
+      :library="roviaOpenUiLibrary"
+      :is-streaming="false"
+      @action="handleOpenUiAction"
+    />
 
     <div v-if="recommendationOpen" class="recommendation-panel">
       <header>
@@ -259,58 +302,22 @@ watch(() => store.pendingPatch?.id, (patchId) => {
       <div v-else-if="recommendationError" class="recommendation-state error">{{ recommendationError }}</div>
       <div v-else-if="!recommendations.length" class="recommendation-state">暂时没有可用备选</div>
       <div v-else class="recommendation-list">
-        <article v-for="candidate in recommendations" :key="candidate.candidate_id">
-          <img
-            v-if="candidate.image_url"
-            class="recommendation-photo"
-            :src="candidate.image_url"
-            :alt="candidate.place.name"
-            loading="lazy"
-          />
-          <header>
-            <b>#{{ candidate.rank }} {{ candidate.place.name }}</b>
-            <span>{{ candidate.score.toFixed(1) }} 分</span>
-          </header>
-          <p>{{ humanizeDisplayText(candidate.agent_reason || candidate.recommendation_reasons?.join(' · ') || candidate.place.address || '综合距离与偏好排序') }}</p>
-          <p v-if="candidate.seasonal_excluded" class="recommendation-seasonal-warning">
-            {{ candidate.seasonal_warning || candidate.seasonal_reason || '当前出行日期可能不适合，已降为备选' }}
-          </p>
-          <p v-else-if="candidate.suitability_reason" class="recommendation-suitability">
-            {{ candidate.suitability_reason }}
-          </p>
-          <p v-if="candidate.description" class="recommendation-description">{{ candidate.description }}</p>
-          <a
-            v-if="candidate.detail_url || candidate.source_records?.find((item) => item.url)"
-            class="recommendation-detail"
-            :href="candidate.detail_url || candidate.source_records?.find((item) => item.url)?.url"
-            target="_blank"
-            rel="noreferrer"
-          >查看详细介绍与数据来源</a>
-          <footer>
-            <span>{{ candidatePrice(candidate) }}</span>
-            <button :disabled="candidate.seasonal_excluded" @click="preview(candidate, 'add')">
-              {{ candidate.seasonal_excluded ? '季节不符' : '加入' }}
-            </button>
-            <button v-if="canReplace" :disabled="candidate.seasonal_excluded" @click="preview(candidate, 'replace')">替换所选</button>
-          </footer>
-        </article>
+        <Renderer
+          v-if="recommendationsOpenUiSource"
+          :response="recommendationsOpenUiSource"
+          :library="roviaOpenUiLibrary"
+          :is-streaming="false"
+          @action="handleOpenUiAction"
+        />
       </div>
-      <div v-if="store.pendingPatch" class="patch-card">
-        <span>修改预览</span>
-        <strong>
-          {{ store.pendingPatch.operation === 'replace' ? '替换为' : store.pendingPatch.operation === 'delete' ? '删除' : '加入' }}
-          {{ displayPatchName(store.pendingPatch) }}
-        </strong>
-        <dl>
-          <div><dt>影响日期</dt><dd>第 {{ store.currentDay?.day_index }} 天</dd></div>
-          <div><dt>时间变化</dt><dd>{{ store.pendingPatch.time_delta_minutes > 0 ? '+' : '' }}{{ store.pendingPatch.time_delta_minutes }} 分钟</dd></div>
-          <div><dt>正式行程</dt><dd class="good">尚未修改</dd></div>
-        </dl>
-        <div>
-          <button @click="decidePatch(false)">放弃</button>
-          <button class="apply" @click="decidePatch(true)">确认应用</button>
-        </div>
-      </div>
+      <Renderer
+        v-if="patchOpenUiSource"
+        :response="patchOpenUiSource"
+        :library="roviaOpenUiLibrary"
+        :is-streaming="false"
+        @action="handleOpenUiAction"
+      />
+      <pre v-if="showOpenUiSource && (patchOpenUiSource || recommendationsOpenUiSource)" class="openui-rovia-source">{{ patchOpenUiSource || recommendationsOpenUiSource }}</pre>
     </div>
 
     <div v-else class="chat-stream">
